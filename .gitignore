@@ -1,7 +1,9 @@
 node_modules/
 dist/
 .env
-tmp/
+tmp/*
+!tmp/.gitkeep
 .cache/
 coverage/
 *.log
+docs/
