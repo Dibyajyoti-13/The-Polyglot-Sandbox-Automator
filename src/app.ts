@@ -1,5 +1,6 @@
 import express, { type Request, type Response, type NextFunction } from "express";
 import { executeRouter } from "./routes/execute.js";
+import { redisHealthCheck, closeRedisClient } from "./lib/redis.js";
 
 export function createApp() {
   const app = express();
@@ -8,12 +9,14 @@ export function createApp() {
   app.use(express.json({ limit: "64kb" }));
 
   // ── Health check ──────────────────────────────────────────────────────────
-  app.get("/health", (_request: Request, response: Response) => {
+  app.get("/health", async (_request: Request, response: Response) => {
+    const redis = await redisHealthCheck();
     response.status(200).json({
       status: "ok",
       service: "polyglot-sandbox-api",
       uptimeSeconds: Math.round(process.uptime()),
       timestamp: new Date().toISOString(),
+      redis,
     });
   });
 
@@ -29,7 +32,6 @@ export function createApp() {
   });
 
   // ── Global error handler ──────────────────────────────────────────────────
-  // Must have 4 parameters for Express to treat it as an error handler.
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
     const message = err instanceof Error ? err.message : "unknown error";
@@ -42,3 +44,5 @@ export function createApp() {
 
   return app;
 }
+
+export { closeRedisClient };
