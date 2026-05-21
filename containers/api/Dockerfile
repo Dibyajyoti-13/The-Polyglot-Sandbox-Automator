@@ -18,6 +18,11 @@ ENV PORT=3000
 
 WORKDIR /app
 
+# Install Docker CLI so the API can spawn ephemeral runner containers
+# via the mounted Docker socket. Only the client binary is needed —
+# the daemon is not included. This is minimal: ~10 MB additional.
+RUN apk add --no-cache docker-cli
+
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev \
   && npm cache clean --force

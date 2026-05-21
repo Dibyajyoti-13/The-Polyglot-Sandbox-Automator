@@ -1,4 +1,5 @@
-import express, { type Request, type Response } from "express";
+import express, { type Request, type Response, type NextFunction } from "express";
+import { executeRouter } from "./routes/execute.js";
 
 export function createApp() {
   const app = express();
@@ -6,6 +7,7 @@ export function createApp() {
   app.disable("x-powered-by");
   app.use(express.json({ limit: "64kb" }));
 
+  // ── Health check ──────────────────────────────────────────────────────────
   app.get("/health", (_request: Request, response: Response) => {
     response.status(200).json({
       status: "ok",
@@ -15,10 +17,26 @@ export function createApp() {
     });
   });
 
+  // ── Core execution endpoint ───────────────────────────────────────────────
+  app.use("/execute", executeRouter);
+
+  // ── 404 handler ───────────────────────────────────────────────────────────
   app.use((_request: Request, response: Response) => {
     response.status(404).json({
       error: "not_found",
       message: "Route not found",
+    });
+  });
+
+  // ── Global error handler ──────────────────────────────────────────────────
+  // Must have 4 parameters for Express to treat it as an error handler.
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    const message = err instanceof Error ? err.message : "unknown error";
+    console.error("[global-error]", message);
+    res.status(500).json({
+      error: "internal_error",
+      message: "An unexpected error occurred.",
     });
   });
 
