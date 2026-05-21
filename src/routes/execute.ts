@@ -7,19 +7,23 @@
  *   { language: "python" | "nodejs", code: string }
  *
  * Response (JSON):
- *   { language, stdout, stderr, exitCode, durationMs, timedOut }
+ *   { language, stdout, stderr, exitCode, durationMs, timedOut, cached }
  *
  * Error responses:
  *   400  — validation failure (bad body, unknown language, code too large)
  *   500  — internal error (Docker unreachable, unexpected throw)
  *
- * No temp files are created — code is piped directly to the runner via stdin.
+ * Caching:
+ *   Results are cached in Redis for 5 minutes keyed on sha256(language+code).
+ *   Cache hits are served without spinning up any container.
+ *   Redis errors are non-fatal and fall through to normal execution.
  */
 
 import { Router, type Request, type Response } from "express";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { runInContainer } from "../lib/executor.js";
+import { getCachedResult, setCachedResult } from "../lib/redis.js";
 
 export const executeRouter = Router();
 
@@ -52,7 +56,27 @@ executeRouter.post("/", async (req: Request, res: Response) => {
   const uuid = randomUUID();
 
   try {
+    // 1. Check cache
+    const cached = await getCachedResult(language, code);
+    if (cached) {
+      res.status(200).json({
+        language,
+        stdout: cached.stdout,
+        stderr: cached.stderr,
+        exitCode: cached.exitCode,
+        durationMs: cached.durationMs,
+        timedOut: cached.exitCode === 124,
+        cached: true,
+      });
+      return;
+    }
+
+    // 2. Execute in isolated container
     const result = await runInContainer(language, code);
+
+    // 3. Cache result (non-blocking, non-fatal)
+    void setCachedResult(language, code, result);
+
     res.status(200).json({
       language,
       stdout: result.stdout,
@@ -60,6 +84,7 @@ executeRouter.post("/", async (req: Request, res: Response) => {
       exitCode: result.exitCode,
       durationMs: result.durationMs,
       timedOut: result.exitCode === 124,
+      cached: false,
     });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "unknown error";
