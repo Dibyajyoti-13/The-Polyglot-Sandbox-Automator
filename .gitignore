@@ -6,4 +6,3 @@ tmp/*
 .cache/
 coverage/
 *.log
-docs/
