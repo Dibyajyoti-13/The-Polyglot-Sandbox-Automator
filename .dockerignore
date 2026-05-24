@@ -1,0 +1,12 @@
+node_modules
+dist
+coverage
+.git
+.agents
+.codex
+.env
+tmp
+docs
+.cache
+*.log
+npm-debug.log*

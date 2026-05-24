@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.env
+tmp/*
+!tmp/.gitkeep
+.cache/
+coverage/
+*.log

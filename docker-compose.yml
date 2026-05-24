@@ -1,0 +1,58 @@
+services:
+  api:
+    build:
+      context: .
+      dockerfile: containers/api/Dockerfile
+    image: polyglot-sandbox-api:${GIT_COMMIT:-local}
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      REDIS_URL: redis://redis:6379
+      PYTHON_IMAGE: polyglot-python-runner:${GIT_COMMIT:-local}
+      NODEJS_IMAGE: polyglot-nodejs-runner:${GIT_COMMIT:-local}
+      # DOCKER_HOST: controls which Docker daemon the CLI connects to.
+      # Defaults to the standard Linux socket path inside the container.
+      DOCKER_HOST: ${DOCKER_HOST:-unix:///var/run/docker.sock}
+    ports:
+      - "3000:3000"
+    depends_on:
+      redis:
+        condition: service_healthy
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    volumes:
+      # Docker socket: required for spawning ephemeral runner containers (DooD).
+      # Security: grants API access to host Docker daemon.
+      # Mitigation: non-root node user + group_add gid=0 (socket group).
+      - /var/run/docker.sock:/var/run/docker.sock
+    group_add:
+      - "0"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 128
+    mem_limit: 512m
+    cpus: 1.0
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    user: redis
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 128m
+    cpus: 0.25
+    restart: unless-stopped
