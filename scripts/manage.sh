@@ -94,8 +94,7 @@ cmd_setup() {
 
   info "Creating temp directories..."
   mkdir -p "${TMP_DIR}"
-  mkdir -p "${TMP_DIR}/sandbox"
-  success "Temp directories ready: ${TMP_DIR}"
+  success "Temp directory ready: ${TMP_DIR}"
 
   info "Pulling base images..."
   docker pull node:22-alpine -q
