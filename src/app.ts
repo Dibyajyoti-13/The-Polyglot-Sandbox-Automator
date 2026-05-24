@@ -1,5 +1,7 @@
 import express, { type Request, type Response, type NextFunction } from "express";
 import { executeRouter } from "./routes/execute.js";
+import { uiRouter } from "./routes/ui.js";
+import { logsRouter } from "./routes/logs.js";
 import { redisHealthCheck, closeRedisClient } from "./lib/redis.js";
 
 export function createApp() {
@@ -7,6 +9,9 @@ export function createApp() {
 
   app.disable("x-powered-by");
   app.use(express.json({ limit: "64kb" }));
+
+  // ── Web UI (served at root, additive — does not affect API routes) ────────
+  app.use("/", uiRouter);
 
   // ── Health check ──────────────────────────────────────────────────────────
   app.get("/health", async (_request: Request, response: Response) => {
@@ -22,6 +27,9 @@ export function createApp() {
 
   // ── Core execution endpoint ───────────────────────────────────────────────
   app.use("/execute", executeRouter);
+
+  // ── Live activity log (Server-Sent Events) ────────────────────────────────
+  app.use("/logs", logsRouter);
 
   // ── 404 handler ───────────────────────────────────────────────────────────
   app.use((_request: Request, response: Response) => {

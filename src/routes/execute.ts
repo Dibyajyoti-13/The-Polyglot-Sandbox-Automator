@@ -17,6 +17,11 @@
  *   Results are cached in Redis for 5 minutes keyed on sha256(language+code).
  *   Cache hits are served without spinning up any container.
  *   Redis errors are non-fatal and fall through to normal execution.
+ *
+ * Activity logging:
+ *   Every request outcome (success, cache hit, validation error, exec error)
+ *   is pushed to activityLog so the SSE /logs/stream endpoint can broadcast
+ *   it to connected browser clients in real time.
  */
 
 import { Router, type Request, type Response } from "express";
@@ -24,6 +29,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { runInContainer } from "../lib/executor.js";
 import { getCachedResult, setCachedResult } from "../lib/redis.js";
+import { activityLog } from "../lib/activityLog.js";
 
 export const executeRouter = Router();
 
@@ -42,13 +48,17 @@ const ExecuteRequestSchema = z.object({
 executeRouter.post("/", async (req: Request, res: Response) => {
   const parseResult = ExecuteRequestSchema.safeParse(req.body);
   if (!parseResult.success) {
-    res.status(400).json({
-      error: "validation_error",
-      details: parseResult.error.errors.map((e) => ({
-        field: e.path.join("."),
-        message: e.message,
-      })),
+    const details = parseResult.error.errors.map((e) => ({
+      field: e.path.join("."),
+      message: e.message,
+    }));
+
+    activityLog.push({
+      type: "validate_error",
+      message: details.map((d) => d.message).join("; "),
     });
+
+    res.status(400).json({ error: "validation_error", details });
     return;
   }
 
@@ -59,6 +69,14 @@ executeRouter.post("/", async (req: Request, res: Response) => {
     // 1. Check cache
     const cached = await getCachedResult(language, code);
     if (cached) {
+      activityLog.push({
+        type: "cache_hit",
+        language,
+        exitCode: cached.exitCode,
+        durationMs: cached.durationMs,
+        timedOut: cached.exitCode === 124,
+      });
+
       res.status(200).json({
         language,
         stdout: cached.stdout,
@@ -77,6 +95,14 @@ executeRouter.post("/", async (req: Request, res: Response) => {
     // 3. Cache result (non-blocking, non-fatal)
     void setCachedResult(language, code, result);
 
+    activityLog.push({
+      type: "execute",
+      language,
+      exitCode: result.exitCode,
+      durationMs: result.durationMs,
+      timedOut: result.exitCode === 124,
+    });
+
     res.status(200).json({
       language,
       stdout: result.stdout,
@@ -89,6 +115,13 @@ executeRouter.post("/", async (req: Request, res: Response) => {
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "unknown error";
     console.error(`[execute] uuid=${uuid} language=${language} error: ${message}`);
+
+    activityLog.push({
+      type: "exec_error",
+      language,
+      message,
+    });
+
     res.status(500).json({
       error: "execution_error",
       message: "Code execution failed. See server logs for details.",
