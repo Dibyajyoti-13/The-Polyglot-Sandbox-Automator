@@ -1,15 +1,13 @@
 # The Polyglot Sandbox Automator
 
-A local-first, containerized code-execution backend inspired by simplified
-LeetCode/Replit runner infrastructure.
+A local-first, containerized code-execution backend with a built-in web interface.
+Accepts Python or Node.js code, runs it in an ephemeral Docker container, and returns
+stdout/stderr/exitCode. Results are cached in Redis.
 
 ## Status: Production-Quality MVP ✓
 
-All phases complete:
-
 | Phase | Description | Status |
 |---|---|---|
-| 0 | Environment and repository validation | ✅ |
 | 1 | TypeScript REST API bootstrap (`GET /health`) | ✅ |
 | 2 | Dockerized API + Redis Compose baseline | ✅ |
 | 3 | Python runner container | ✅ |
@@ -17,6 +15,7 @@ All phases complete:
 | 5 | `POST /execute` endpoint (stdin-based execution) | ✅ |
 | 6 | Redis result cache + health check | ✅ |
 | 7 | `scripts/manage.sh` lifecycle CLI + integration tests | ✅ |
+| 8 | Web interface (`GET /`) | ✅ |
 
 ---
 
@@ -29,31 +28,38 @@ All phases complete:
 # 2. Build all images
 ./scripts/manage.sh build
 
-# 3. Run integration tests
+# 3. Run integration tests (8/8 must pass)
 ./scripts/manage.sh test
 
-# 4. (Optional) Start and use manually
+# 4. Start and use
 docker compose up -d
-curl http://127.0.0.1:3000/health
+
+# Web UI
+open http://localhost:3000
+
+# CLI / curl
+curl -X POST http://localhost:3000/execute \
+  -H "Content-Type: application/json" \
+  -d '{"language":"python","code":"print(\"hello\")"}'
 ```
 
 ---
 
 ## API
 
-### GET /health
+### GET /
 
-```bash
-curl http://127.0.0.1:3000/health
-```
+Returns the web interface (self-contained HTML page). Open in any browser.
+
+### GET /health
 
 ```json
 {
   "status": "ok",
   "service": "polyglot-sandbox-api",
   "uptimeSeconds": 42,
-  "timestamp": "2026-05-21T16:00:00.000Z",
-  "redis": { "status": "ok", "latencyMs": 13 }
+  "timestamp": "2026-05-23T08:00:00.000Z",
+  "redis": { "status": "ok", "latencyMs": 8 }
 }
 ```
 
@@ -79,7 +85,7 @@ curl -X POST http://127.0.0.1:3000/execute \
 
 **Supported languages:** `python`, `nodejs`
 
-**Limits:** Code max 64 KB · Output max 64 KB per stream · Timeout 10s
+**Limits:** code max 64 KB · output cap 64 KB per stream · timeout 10s
 
 ---
 
@@ -88,7 +94,7 @@ curl -X POST http://127.0.0.1:3000/execute \
 ```text
 ./scripts/manage.sh setup    Verify deps, create dirs, pull base images
 ./scripts/manage.sh build    Build all images tagged with git commit hash
-./scripts/manage.sh test     Start stack, run integration tests, stop stack
+./scripts/manage.sh test     Start stack, run 8 integration tests, stop stack
 ./scripts/manage.sh logs     Tail logs (ERROR/CRITICAL highlighted in red)
 ./scripts/manage.sh clean    Remove containers, images, volumes, temp files
 ```
@@ -104,9 +110,9 @@ src/
   lib/
     executor.ts       Docker runner orchestration (stdin-based)
     redis.ts          Redis client singleton + cache helpers
-    tempfile.ts       Temp file lifecycle utilities
   routes/
-    execute.ts        POST /execute route handler
+    execute.ts        POST /execute handler
+    ui.ts             GET / web interface
 scripts/
   manage.sh           Lifecycle automation CLI
 containers/
@@ -114,8 +120,7 @@ containers/
   python/Dockerfile   Python runner (non-root runner user, python3 -)
   nodejs/Dockerfile   Node.js runner (non-root runner user, node -)
 docker-compose.yml    API + Redis orchestration
-docs/
-  PROJECT_NOTES.md    Detailed per-phase engineering notes
+tmp/                  Runtime temp directory (.gitkeep tracked, contents ignored)
 ```
 
 ---
@@ -124,18 +129,20 @@ docs/
 
 | Control | Implementation |
 |---|---|
-| Non-root containers | API: `node` user; Redis: `redis` user; Runners: `runner` user |
-| Read-only API filesystem | `read_only: true` + `/tmp` tmpfs in Compose |
+| Non-root containers | API: `node`; Redis: `redis`; Runners: `runner` (uid=100) |
+| Read-only API filesystem | `read_only: true` + `/tmp` tmpfs |
 | Dropped capabilities | `cap_drop: ALL` on all services |
 | No privilege escalation | `no-new-privileges: true` on all services |
-| Resource limits | `--memory=256m --cpus=0.5 --pids-limit=64` on runners |
+| Runner memory limit | `--memory=256m` |
+| Runner CPU limit | `--cpus=0.5` |
+| Runner PID limit | `--pids-limit=64` (fork bomb prevention) |
 | Network isolation | `--network=none` on runner containers |
-| Ephemeral runners | `--rm` — containers removed immediately after execution |
-| No code on disk | Stdin-based execution — code never touches host filesystem |
-| Output limits | 64 KB cap on stdout and stderr |
-| Timeout enforcement | SIGKILL after 10s, exit code 124 |
-| Result caching | sha256-keyed Redis cache with 5-minute TTL |
-| No shell interpolation | All subprocess args passed as arrays |
+| Ephemeral runners | `--rm` — deleted immediately on exit |
+| No code on disk | Stdin-based — code never touches host filesystem |
+| Output cap | 64 KB per stream (stdout + stderr) |
+| Hard timeout | SIGKILL at 10s, exit code 124 |
+| Result caching | sha256-keyed Redis cache, 5-minute TTL |
+| No shell injection | All subprocess args as string arrays |
 
 ---
 
@@ -143,7 +150,8 @@ docs/
 
 ```bash
 npm install
-npm run dev          # tsx watch mode
-npm test             # lint + typecheck
+npm run dev          # tsx watch mode (hot reload)
+npm run lint         # ESLint
+npm run typecheck    # tsc --noEmit
 npm run build        # compile to dist/
 ```
